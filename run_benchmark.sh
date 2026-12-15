@@ -89,8 +89,13 @@ if [ -n "$BENCHMARK_NAME" ]; then
   BENCHMARK_NAME_FLAG="--benchmark-name=$BENCHMARK_NAME,"
 fi
 
+HOST_FLAG=""
+if [ -n "$SPANNER_HOST" ]; then
+  HOST_FLAG="--host=$SPANNER_HOST,"
+fi
+
 if [ "$BENCHMARK_TYPE" = "tpcc" ] || [ "$BENCHMARK_TYPE" = "tpcc-init" ]; then
-  ARGS="--project=$PROJECT_ID,--instance=$INSTANCE_ID,--database=$DATABASE_ID,--duration=$DURATION,${FOR_ALERTING_FLAG}${BENCHMARK_NAME_FLAG}$BENCHMARK_TYPE,--warehouses=${WAREHOUSES:-1000},--items=${ITEMS:-1000000}"
+  ARGS="--project=$PROJECT_ID,--instance=$INSTANCE_ID,--database=$DATABASE_ID,--duration=$DURATION,${FOR_ALERTING_FLAG}${BENCHMARK_NAME_FLAG}${HOST_FLAG}$BENCHMARK_TYPE,--warehouses=${WAREHOUSES:-1000},--items=${ITEMS:-1000000}"
   if [ "$BENCHMARK_TYPE" = "tpcc" ]; then
     ARGS="${ARGS},--clients=${CLIENTS:-10}"
     if [ -n "$WORKERS" ] && ([ "$CLIENT_TYPE" = "node" ] || [ "$CLIENT_TYPE" = "python" ] || [ "$CLIENT_TYPE" = "python-async" ]); then ARGS="${ARGS},--workers=$WORKERS"; fi
@@ -106,7 +111,7 @@ else
       THREADS=1
     fi
   fi
-  ARGS="--project=$PROJECT_ID,--instance=$INSTANCE_ID,--database=$DATABASE_ID,--duration=$DURATION,${FOR_ALERTING_FLAG}${BENCHMARK_NAME_FLAG}${MOCK_FLAG}$BENCHMARK_TYPE,--table=$TABLE_NAME"
+  ARGS="--project=$PROJECT_ID,--instance=$INSTANCE_ID,--database=$DATABASE_ID,--duration=$DURATION,${FOR_ALERTING_FLAG}${BENCHMARK_NAME_FLAG}${HOST_FLAG}${MOCK_FLAG}$BENCHMARK_TYPE,--table=$TABLE_NAME"
   if [ -n "$LOAD_TYPE" ]; then ARGS="${ARGS},--load-type=$LOAD_TYPE"; fi
   if [ -n "$TPS" ]; then ARGS="${ARGS},--tps=$TPS"; fi
   if [ -n "$THREADS" ]; then ARGS="${ARGS},--threads=$THREADS"; fi
