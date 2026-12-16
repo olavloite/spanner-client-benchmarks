@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import com.google.auth.oauth2.AccessToken;
@@ -493,5 +494,25 @@ public class BenchmarkAppTest extends AbstractBenchmarkTest {
     assertEquals("https://staging-wrenchworks.sandbox.googleapis.com", options.getHost());
     assertEquals(testCredentials, options.getCredentials());
     assertNull(options.getChannelConfigurator());
+  }
+
+  @Test
+  public void testEnableLocalReadYourWritesIfConfigured() {
+    SpannerOptions.Builder builder = SpannerOptions.newBuilder().setProjectId("my-project");
+    // Disabled / unset should be a no-op on any Spanner client version.
+    BenchmarkApp.enableLocalReadYourWritesIfConfigured(builder, null);
+    BenchmarkApp.enableLocalReadYourWritesIfConfigured(builder, "false");
+
+    // When enabled, should either succeed (if client supports it) or fail fast with clear error.
+    try {
+      SpannerOptions.Builder.class.getMethod("enableLocalReadYourWrites");
+      BenchmarkApp.enableLocalReadYourWritesIfConfigured(builder, "true");
+    } catch (NoSuchMethodException expectedOnOlderClients) {
+      IllegalStateException ex =
+          assertThrows(
+              IllegalStateException.class,
+              () -> BenchmarkApp.enableLocalReadYourWritesIfConfigured(builder, "true"));
+      assertTrue(ex.getMessage().contains("enableLocalReadYourWrites"));
+    }
   }
 }
