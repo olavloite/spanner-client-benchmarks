@@ -3,7 +3,6 @@ package com.google.cloud.spanner.benchmark.tpcc;
 import static com.google.cloud.spanner.benchmark.BenchmarkApp.LATENCY_NAME;
 import static com.google.cloud.spanner.benchmark.BenchmarkApp.METER_NAME;
 
-import com.google.cloud.NoCredentials;
 import com.google.cloud.spanner.BatchClient;
 import com.google.cloud.spanner.DatabaseClient;
 import com.google.cloud.spanner.DatabaseId;
@@ -67,12 +66,7 @@ public class TpccCommand implements Runnable {
       BenchmarkMetrics metrics = BenchmarkApp.createBenchmarkMetrics(meter, LATENCY_NAME);
 
       SpannerOptions.Builder spannerOptionsBuilder =
-          SpannerOptions.newBuilder().setProjectId(parent.getProjectId());
-      if (parent.getHost() != null) {
-        spannerOptionsBuilder.setHost(parent.getHost());
-        spannerOptionsBuilder.setChannelConfigurator(builder -> builder.usePlaintext());
-        spannerOptionsBuilder.setCredentials(NoCredentials.getInstance());
-      }
+          BenchmarkApp.createSpannerOptionsBuilder(parent.getProjectId(), parent.getHost());
       SpannerOptions spannerOptions = spannerOptionsBuilder.build();
       if (Boolean.TRUE.equals(spannerOptions.isEnableDirectAccess())
           || "true".equalsIgnoreCase(System.getenv("GOOGLE_SPANNER_ENABLE_DIRECT_ACCESS"))) {

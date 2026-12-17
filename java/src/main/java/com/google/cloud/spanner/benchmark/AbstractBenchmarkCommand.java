@@ -4,7 +4,6 @@ import static com.google.cloud.spanner.benchmark.BenchmarkApp.LATENCY_NAME;
 import static com.google.cloud.spanner.benchmark.BenchmarkApp.METER_NAME;
 import static com.google.cloud.spanner.benchmark.BenchmarkApp.initializeOpenTelemetry;
 
-import com.google.cloud.NoCredentials;
 import com.google.cloud.spanner.DatabaseClient;
 import com.google.cloud.spanner.DatabaseId;
 import com.google.cloud.spanner.Spanner;
@@ -137,12 +136,7 @@ public abstract class AbstractBenchmarkCommand implements Runnable {
 
       // Initialize Spanner
       SpannerOptions.Builder spannerOptionsBuilder =
-          SpannerOptions.newBuilder().setProjectId(parent.getProjectId());
-      if (parent.getHost() != null) {
-        spannerOptionsBuilder.setHost(parent.getHost());
-        spannerOptionsBuilder.setChannelConfigurator(builder -> builder.usePlaintext());
-        spannerOptionsBuilder.setCredentials(NoCredentials.getInstance());
-      }
+          BenchmarkApp.createSpannerOptionsBuilder(parent.getProjectId(), parent.getHost());
       String numChannelsStr = System.getenv("SPANNER_NUM_CHANNELS");
       if (numChannelsStr != null && !numChannelsStr.isEmpty()) {
         try {

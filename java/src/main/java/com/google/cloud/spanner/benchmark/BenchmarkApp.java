@@ -1,7 +1,9 @@
 package com.google.cloud.spanner.benchmark;
 
+import com.google.cloud.NoCredentials;
 import com.google.cloud.opentelemetry.metric.GoogleCloudMetricExporter;
 import com.google.cloud.opentelemetry.metric.MetricConfiguration;
+import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.benchmark.tpcc.TpccCommand;
 import com.google.cloud.spanner.benchmark.tpcc.TpccInitCommand;
 import io.opentelemetry.api.OpenTelemetry;
@@ -160,14 +162,58 @@ public class BenchmarkApp implements Runnable {
     testingOpenTelemetry = openTelemetry;
   }
 
+  public static String normalizeHost(String host) {
+    if (host == null || host.isEmpty()) {
+      return host;
+    }
+    if (host.startsWith("http://") || host.startsWith("https://")) {
+      return host;
+    }
+    if (isLocalAddress(host)) {
+      return "http://" + host;
+    }
+    return "https://" + host;
+  }
+
+  public static boolean isPlaintextHost(String host) {
+    if (host == null || host.isEmpty()) {
+      return false;
+    }
+    String normalized = normalizeHost(host);
+    return normalized.startsWith("http://") || isLocalAddress(normalized);
+  }
+
+  private static boolean isLocalAddress(String host) {
+    String withoutScheme = host.replaceFirst("^https?://", "");
+    return withoutScheme.equals("localhost")
+        || withoutScheme.startsWith("localhost:")
+        || withoutScheme.equals("127.0.0.1")
+        || withoutScheme.startsWith("127.0.0.1:")
+        || withoutScheme.equals("[::1]")
+        || withoutScheme.startsWith("[::1]:");
+  }
+
+  public static SpannerOptions.Builder createSpannerOptionsBuilder(String projectId, String host) {
+    SpannerOptions.Builder spannerOptionsBuilder =
+        SpannerOptions.newBuilder().setProjectId(projectId);
+    if (host != null && !host.isEmpty()) {
+      String normalizedHost = normalizeHost(host);
+      spannerOptionsBuilder.setHost(normalizedHost);
+      if (isPlaintextHost(normalizedHost)) {
+        spannerOptionsBuilder.setChannelConfigurator(builder -> builder.usePlaintext());
+        spannerOptionsBuilder.setCredentials(NoCredentials.getInstance());
+      }
+    }
+    return spannerOptionsBuilder;
+  }
+
   // Public so subcommands in subpackages can access it
   public static OpenTelemetry initializeOpenTelemetry(
       String projectId, String host, String benchmarkName, boolean noMetrics) {
     if (testingOpenTelemetry != null) {
       return testingOpenTelemetry;
     }
-    if (noMetrics
-        || (host != null && (host.contains("localhost:") || host.contains("127.0.0.1:")))) {
+    if (noMetrics || isPlaintextHost(host)) {
       return OpenTelemetry.noop();
     }
 
