@@ -1,7 +1,16 @@
 package com.google.cloud.spanner.benchmark;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
+import com.google.cloud.NoCredentials;
+import com.google.cloud.spanner.SpannerOptions;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
@@ -433,5 +442,77 @@ public class BenchmarkAppTest extends AbstractBenchmarkTest {
     assertTrue(
         "otel.sdk.* metrics should be dropped by the view configuration",
         reader.collectAllMetrics().isEmpty());
+  }
+
+  @Test
+  public void testNormalizeHost() {
+    assertNull(BenchmarkApp.normalizeHost(null));
+    assertEquals("", BenchmarkApp.normalizeHost(""));
+    assertEquals("http://localhost:9010", BenchmarkApp.normalizeHost("http://localhost:9010"));
+    assertEquals("http://localhost:9010", BenchmarkApp.normalizeHost("localhost:9010"));
+    assertEquals("http://127.0.0.1:9010", BenchmarkApp.normalizeHost("127.0.0.1:9010"));
+    assertEquals("http://[::1]:9010", BenchmarkApp.normalizeHost("[::1]:9010"));
+    assertEquals(
+        "https://staging-wrenchworks.sandbox.googleapis.com",
+        BenchmarkApp.normalizeHost("staging-wrenchworks.sandbox.googleapis.com"));
+    assertEquals(
+        "https://staging-wrenchworks.sandbox.googleapis.com",
+        BenchmarkApp.normalizeHost("https://staging-wrenchworks.sandbox.googleapis.com"));
+  }
+
+  @Test
+  public void testIsPlaintextHost() {
+    assertFalse(BenchmarkApp.isPlaintextHost(null));
+    assertFalse(BenchmarkApp.isPlaintextHost(""));
+    assertTrue(BenchmarkApp.isPlaintextHost("http://localhost:9010"));
+    assertTrue(BenchmarkApp.isPlaintextHost("localhost:9010"));
+    assertTrue(BenchmarkApp.isPlaintextHost("127.0.0.1:9010"));
+    assertTrue(BenchmarkApp.isPlaintextHost("[::1]:9010"));
+    assertTrue(BenchmarkApp.isPlaintextHost("http://emulator:9010"));
+    assertFalse(BenchmarkApp.isPlaintextHost("staging-wrenchworks.sandbox.googleapis.com"));
+    assertFalse(BenchmarkApp.isPlaintextHost("https://staging-wrenchworks.sandbox.googleapis.com"));
+  }
+
+  @Test
+  public void testCreateSpannerOptionsBuilderForEmulatorHost() {
+    SpannerOptions options =
+        BenchmarkApp.createSpannerOptionsBuilder("my-project", "localhost:9010").build();
+    assertEquals("http://localhost:9010", options.getHost());
+    assertEquals(NoCredentials.getInstance(), options.getCredentials());
+    assertNotNull(options.getChannelConfigurator());
+  }
+
+  @Test
+  public void testCreateSpannerOptionsBuilderForNonEmulatorHost() {
+    GoogleCredentials testCredentials =
+        GoogleCredentials.create(new AccessToken("test-token", null));
+    SpannerOptions options =
+        BenchmarkApp.createSpannerOptionsBuilder(
+                "my-project", "staging-wrenchworks.sandbox.googleapis.com")
+            .setCredentials(testCredentials)
+            .build();
+    assertEquals("https://staging-wrenchworks.sandbox.googleapis.com", options.getHost());
+    assertEquals(testCredentials, options.getCredentials());
+    assertNull(options.getChannelConfigurator());
+  }
+
+  @Test
+  public void testEnableLocalReadYourWritesIfConfigured() {
+    SpannerOptions.Builder builder = SpannerOptions.newBuilder().setProjectId("my-project");
+    // Disabled / unset should be a no-op on any Spanner client version.
+    BenchmarkApp.enableLocalReadYourWritesIfConfigured(builder, null);
+    BenchmarkApp.enableLocalReadYourWritesIfConfigured(builder, "false");
+
+    // When enabled, should either succeed (if client supports it) or fail fast with clear error.
+    try {
+      SpannerOptions.Builder.class.getMethod("enableLocalReadYourWrites");
+      BenchmarkApp.enableLocalReadYourWritesIfConfigured(builder, "true");
+    } catch (NoSuchMethodException expectedOnOlderClients) {
+      IllegalStateException ex =
+          assertThrows(
+              IllegalStateException.class,
+              () -> BenchmarkApp.enableLocalReadYourWritesIfConfigured(builder, "true"));
+      assertTrue(ex.getMessage().contains("enableLocalReadYourWrites"));
+    }
   }
 }

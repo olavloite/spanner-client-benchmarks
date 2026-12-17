@@ -1,7 +1,9 @@
 package com.google.cloud.spanner.benchmark;
 
+import com.google.cloud.NoCredentials;
 import com.google.cloud.opentelemetry.metric.GoogleCloudMetricExporter;
 import com.google.cloud.opentelemetry.metric.MetricConfiguration;
+import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.benchmark.tpcc.TpccCommand;
 import com.google.cloud.spanner.benchmark.tpcc.TpccInitCommand;
 import io.opentelemetry.api.OpenTelemetry;
@@ -160,14 +162,85 @@ public class BenchmarkApp implements Runnable {
     testingOpenTelemetry = openTelemetry;
   }
 
+  public static String normalizeHost(String host) {
+    if (host == null || host.isEmpty()) {
+      return host;
+    }
+    if (host.startsWith("http://") || host.startsWith("https://")) {
+      return host;
+    }
+    if (isLocalAddress(host)) {
+      return "http://" + host;
+    }
+    return "https://" + host;
+  }
+
+  public static boolean isPlaintextHost(String host) {
+    if (host == null || host.isEmpty()) {
+      return false;
+    }
+    String normalized = normalizeHost(host);
+    return normalized.startsWith("http://") || isLocalAddress(normalized);
+  }
+
+  private static boolean isLocalAddress(String host) {
+    String withoutScheme = host.replaceFirst("^https?://", "");
+    return withoutScheme.equals("localhost")
+        || withoutScheme.startsWith("localhost:")
+        || withoutScheme.equals("127.0.0.1")
+        || withoutScheme.startsWith("127.0.0.1:")
+        || withoutScheme.equals("[::1]")
+        || withoutScheme.startsWith("[::1]:");
+  }
+
+  public static SpannerOptions.Builder createSpannerOptionsBuilder(String projectId, String host) {
+    SpannerOptions.Builder spannerOptionsBuilder =
+        SpannerOptions.newBuilder().setProjectId(projectId);
+    if (host != null && !host.isEmpty()) {
+      String normalizedHost = normalizeHost(host);
+      spannerOptionsBuilder.setHost(normalizedHost);
+      if (isPlaintextHost(normalizedHost)) {
+        spannerOptionsBuilder.setChannelConfigurator(builder -> builder.usePlaintext());
+        spannerOptionsBuilder.setCredentials(NoCredentials.getInstance());
+      }
+    }
+    enableLocalReadYourWritesIfConfigured(
+        spannerOptionsBuilder, System.getenv("SPANNER_ENABLE_LOCAL_RYW"));
+    return spannerOptionsBuilder;
+  }
+
+  static void enableLocalReadYourWritesIfConfigured(
+      SpannerOptions.Builder spannerOptionsBuilder, String envValue) {
+    if (!isTruthyEnvValue(envValue)) {
+      return;
+    }
+    try {
+      spannerOptionsBuilder
+          .getClass()
+          .getMethod("enableLocalReadYourWrites")
+          .invoke(spannerOptionsBuilder);
+      System.out.println("Configured Spanner Java client with Local Read-Your-Writes enabled.");
+    } catch (NoSuchMethodException e) {
+      throw new IllegalStateException(
+          "SPANNER_ENABLE_LOCAL_RYW is enabled, but this version of google-cloud-spanner does not"
+              + " support SpannerOptions.Builder#enableLocalReadYourWrites()",
+          e);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Failed to enable Local Read-Your-Writes", e);
+    }
+  }
+
+  private static boolean isTruthyEnvValue(String value) {
+    return "true".equalsIgnoreCase(value) || "1".equals(value) || "yes".equalsIgnoreCase(value);
+  }
+
   // Public so subcommands in subpackages can access it
   public static OpenTelemetry initializeOpenTelemetry(
       String projectId, String host, String benchmarkName, boolean noMetrics) {
     if (testingOpenTelemetry != null) {
       return testingOpenTelemetry;
     }
-    if (noMetrics
-        || (host != null && (host.contains("localhost:") || host.contains("127.0.0.1:")))) {
+    if (noMetrics || isPlaintextHost(host)) {
       return OpenTelemetry.noop();
     }
 
