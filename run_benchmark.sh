@@ -167,29 +167,27 @@ if [ "$BENCHMARK_TARGET" = "gce" ]; then
 
   echo "Selected GCE machine type: $MACHINE_TYPE"
 
-  # Translate environment variables from --set-env-vars=K=V,K2=V2 to multiple --container-env flags
+  # Base64-encode comma-separated env vars and args so they pass safely through
+  # Cloud Build substitutions and GCE instance metadata without delimiter issues.
   ENV_VARS="${ENV_FLAGS#*=}"
-  GCE_ENV_FLAGS=""
-  for var in ${ENV_VARS//,/ }; do
-    GCE_ENV_FLAGS="$GCE_ENV_FLAGS --container-env=$var"
-  done
-
-  # Translate comma-separated ARGS to multiple --container-arg flags
-  GCE_CONTAINER_ARGS=""
-  for arg in ${ARGS//,/ }; do
-    GCE_CONTAINER_ARGS="$GCE_CONTAINER_ARGS --container-arg=$arg"
-  done
+  CONTAINER_ENVS_B64="$(printf '%s' "$ENV_VARS" | base64 | tr -d '\n')"
+  CONTAINER_ARGS_B64="$(printf '%s' "$ARGS" | base64 | tr -d '\n')"
 
   VM_ZONE="${ZONE:-$REGION-a}"
+  SERVICE_ACCOUNT="${SERVICE_ACCOUNT:-spanner-client-benchmarks@$PROJECT_ID.iam.gserviceaccount.com}"
+  GCE_SUBNET_FLAG=""
+  if [ -n "$SUBNET" ]; then
+    GCE_SUBNET_FLAG="--subnet=$SUBNET"
+  fi
 
   # Submit asynchronous build and GCE deployment to Cloud Build
   echo "Submitting asynchronous build and GCE deployment to Cloud Build for $CLIENT_TYPE..."
   gcloud builds submit --project "$PROJECT_ID" \
     --config ../cloudbuild_gce.yaml \
     --ignore-file=../.gcloudignore \
-    --service-account="projects/$PROJECT_ID/serviceAccounts/spanner-client-benchmarks@$PROJECT_ID.iam.gserviceaccount.com" \
+    --service-account="projects/$PROJECT_ID/serviceAccounts/$SERVICE_ACCOUNT" \
     --async \
-    --substitutions="_IMAGE_NAME=$IMAGE_NAME,_USE_RELEASED_VERSION=${USE_RELEASED_VERSION:-false},_CLIENT_BRANCH=${CLIENT_BRANCH:-main},_CLIENT_REPO=${CLIENT_REPO:-},_JOB_NAME=$JOB_NAME,_ZONE=$VM_ZONE,_MACHINE_TYPE=$MACHINE_TYPE,_GCE_ENV_FLAGS=$GCE_ENV_FLAGS,_GCE_CONTAINER_ARGS=$GCE_CONTAINER_ARGS" \
+    --substitutions="_IMAGE_NAME=$IMAGE_NAME,_USE_RELEASED_VERSION=${USE_RELEASED_VERSION:-false},_CLIENT_BRANCH=${CLIENT_BRANCH:-main},_CLIENT_REPO=${CLIENT_REPO:-},_JOB_NAME=$JOB_NAME,_ZONE=$VM_ZONE,_MACHINE_TYPE=$MACHINE_TYPE,_SERVICE_ACCOUNT=$SERVICE_ACCOUNT,_GCE_SUBNET_FLAG=$GCE_SUBNET_FLAG,_CONTAINER_ENVS_B64=$CONTAINER_ENVS_B64,_CONTAINER_ARGS_B64=$CONTAINER_ARGS_B64" \
     .
   echo "Cloud Build triggered asynchronously. GCE instance will boot on GCP once the build completes."
 else
