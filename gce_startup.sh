@@ -15,31 +15,58 @@ log_info() {
 
   log_info "Starting gce_startup.sh for instance: $NAME in project: $PROJECT, zone: $ZONE"
 
-  # Wait for user container to start (prefixed with klt-INSTANCE_NAME)
-  log_info "Waiting for container klt-$NAME to start..."
-  while [ -z "$(docker ps --filter "name=klt-$NAME" -q)" ]; do sleep 1; done
-  CID=$(docker ps --filter "name=klt-$NAME" -q | head -n 1)
-  log_info "Container found: $CID"
+  # Fetch container configuration from GCE instance metadata
+  META_URL="http://metadata.google.internal/computeMetadata/v1/instance/attributes"
+  IMAGE=$(curl -sf -H "Metadata-Flavor: Google" "$META_URL/container-image")
+  ENVS=$(curl -sf -H "Metadata-Flavor: Google" "$META_URL/container-envs-b64" | base64 -d)
+  ARGS=$(curl -sf -H "Metadata-Flavor: Google" "$META_URL/container-args-b64" | base64 -d)
+
+  # Configure Docker credentials for Artifact Registry (COS root filesystem is read-only)
+  export HOME=/tmp
+  REGISTRY="${IMAGE%%/*}"
+  log_info "Configuring Docker credentials for $REGISTRY..."
+  docker-credential-gcr configure-docker --registries="$REGISTRY"
+
+  # Build docker -e flags and container args from comma-separated metadata
+  DOCKER_ENV_FLAGS=()
+  IFS=',' read -ra ENV_LIST <<< "$ENVS"
+  for kv in "${ENV_LIST[@]}"; do
+    [ -n "$kv" ] && DOCKER_ENV_FLAGS+=(-e "$kv")
+  done
+
+  CONTAINER_ARGS=()
+  IFS=',' read -ra ARG_LIST <<< "$ARGS"
+  for arg in "${ARG_LIST[@]}"; do
+    [ -n "$arg" ] && CONTAINER_ARGS+=("$arg")
+  done
 
   # Core pinning logic
-  USE_SIDECAR=$(docker inspect --format='{{range .Config.Env}}{{println .}}{{end}}' $CID | grep -q '^USE_SIDECAR=true' && echo "true" || echo "false")
+  USE_SIDECAR=$(echo ",$ENVS," | grep -q ',USE_SIDECAR=true,' && echo "true" || echo "false")
   NUM_CORES=$(nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo)
-
   if [ "$USE_SIDECAR" = "true" ]; then
-    log_info "Sidecar enabled. Allowing container to use all cores (0-$((NUM_CORES - 1))) so entrypoint.sh can handle isolation."
-    docker update --cpuset-cpus=0-$((NUM_CORES - 1)) $CID
-  elif [ $NUM_CORES -gt 1 ]; then
-    log_info "Updating container cpuset to 1-$((NUM_CORES - 1))"
-    docker update --cpuset-cpus=1-$((NUM_CORES - 1)) $CID
+    CPUSET="0-$((NUM_CORES - 1))"
+    log_info "Sidecar enabled. Allowing container to use all cores ($CPUSET) so entrypoint.sh can handle isolation."
+  elif [ "$NUM_CORES" -gt 1 ]; then
+    CPUSET="1-$((NUM_CORES - 1))"
+    log_info "Pinning container to cores $CPUSET"
   else
-    log_info "Updating container cpuset to 0"
-    docker update --cpuset-cpus=0 $CID
+    CPUSET="0"
+    log_info "Pinning container to core $CPUSET"
   fi
 
-  # Wait for benchmark container to finish
-  log_info "Waiting for container $CID to finish..."
-  docker wait $CID
-  log_info "Container $CID finished. Deleting instance..."
+  # Pull and run the benchmark container (blocks until completion)
+  log_info "Pulling image $IMAGE..."
+  docker pull "$IMAGE"
+  log_info "Starting benchmark container..."
+  docker run --rm --name "benchmark-$NAME" \
+    --log-driver=gcplogs \
+    --network=host \
+    --cpuset-cpus="$CPUSET" \
+    "${DOCKER_ENV_FLAGS[@]}" \
+    "$IMAGE" \
+    "${CONTAINER_ARGS[@]}"
+  RUN_STATUS=$?
+  log_info "Benchmark container exited with status $RUN_STATUS. Deleting instance..."
 
   # Dynamic self-deletion via GCE metadata server
   TOKEN_JSON=$(curl -s -H "Metadata-Flavor: Google" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token)
