@@ -5,7 +5,7 @@ COPY generator/ .
 RUN CGO_ENABLED=0 go build -o workload-generator .
 
 # Stage 1: Build Java application
-FROM maven:3.10.0-eclipse-temurin-27 AS build
+FROM maven:3.10.2-eclipse-temurin-27 AS build
 WORKDIR /app
 
 # Install git and python3
